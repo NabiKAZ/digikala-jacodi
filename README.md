@@ -6,11 +6,18 @@
 در رأس ساعت‌های راند، کدهای از پیش تعریف‌شده را با چند حساب (کوکی‌محور) به‌صورت موازی ثبت می‌کند،
 منتظر راند بعد می‌ماند، جوایز ناخواسته را خودکار رد می‌کند و لاگ رنگی و کاربرپسند چاپ می‌کند.
 
+مسابقه‌ی جاکدی بخشی از رویداد **بلک‌فرایدی دیجی‌کالا** است؛ جزئیات را در
+[صفحه‌ی رسمی جاکدی](https://www.digikala.com/landings/prize-catcher) ببینید.
+
 </div>
 
 **Jacodi Hunter** — an unfancy Python bot for Digikala's prize-catcher campaign:
 fires configured codes through multiple accounts (cookie-based) right at each round's start hour,
 waits for the next round, auto-dismisses unwanted prizes, and prints colorful, emoji-rich logs.
+The contest is part of Digikala's **Black Friday** event; see the
+[official Prize Catcher page](https://www.digikala.com/landings/prize-catcher).
+
+<img width="1079" height="797" alt="firefox_yVYxzyoSIx" src="https://github.com/user-attachments/assets/f3075d26-502e-484e-b079-3b64ad7287ed" />
 
 > ⚠️ **هشدار / Warning**
 > <div dir="rtl">
