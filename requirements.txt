@@ -1,0 +1,4 @@
+# Jacodi Hunter (پروژه‌ی شخصی؛ بدون وابستگی خارجی اجباری جز requests)
+# نصب:  pip install -r requirements.txt
+requests>=2.31
+colorama>=0.4.6 ; sys_platform == "win32"

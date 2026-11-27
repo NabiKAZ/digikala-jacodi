@@ -1,0 +1,22 @@
+# --- محرمانه: هرگز commit نشود (کوکی اکانت‌ها داخلش است) ---
+docs/
+config.json
+config.local.json
+*.cookie
+cookies.txt
+*.har
+wins.jsonl
+
+# --- پایتون ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# --- سیستم/IDE ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.history
