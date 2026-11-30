@@ -86,6 +86,7 @@ class _AccountState:
         self.retry_at: Optional[datetime] = None
         self.last_error = ""
         self.code_idx = 0
+        self.code_order: List[CodeEntry] = []
         self.claims: List[dict] = []
         self.session_ok: Optional[bool] = None
         self.display_name = ""
@@ -271,6 +272,7 @@ class Engine:
 
         for st in states.values():
             st.retry_at = now + timedelta(seconds=self.cfg.settings.round_start_delay_sec)
+            st.code_order = random.sample(codes, len(codes))
 
         while True:
             now = datetime.now(timezone.utc)
@@ -288,7 +290,7 @@ class Engine:
 
             futures = {}
             for st in due:
-                code = codes[st.code_idx % len(codes)]
+                code = st.code_order[st.code_idx % len(st.code_order)]
                 futures[st] = self._pool.submit(self._attempt, st, code, max_att)
 
             for st, fut in futures.items():
