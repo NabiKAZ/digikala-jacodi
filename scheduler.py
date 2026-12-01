@@ -7,6 +7,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from fnmatch import fnmatch
 from typing import Dict, List, Optional, Tuple
 
@@ -46,6 +47,21 @@ def _format_remaining(seconds: float) -> str:
     hours, seconds = divmod(seconds, 3600)
     minutes, seconds = divmod(seconds, 60)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+def _format_gift_card_amount(value: object) -> str:
+    try:
+        amount = Decimal(str(value))
+        if not amount.is_finite():
+            return "نامشخص"
+        toman = amount / Decimal(10)
+    except (InvalidOperation, TypeError, ValueError):
+        return "نامشخص"
+    formatted = format(toman, ",f")
+    if "." in formatted:
+        formatted = formatted.rstrip("0").rstrip(".")
+    formatted = formatted.replace(",", "٬").replace(".", "٫")
+    return formatted.translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")) + " تومان"
 
 
 def round_bounds(now_utc: datetime, tz: timezone) -> Tuple[datetime, datetime, datetime]:
@@ -115,23 +131,52 @@ class Engine:
         self._hourly_resets: Dict[str, datetime] = {}
 
     # ------------------------------------------------------------ probing
-    def probe(self) -> None:
-        """بررسی اولیه‌ی همه‌ی اکانت‌ها (whoami + widget) به‌صورت موازی."""
-        self.ui.section("بررسی اولیه اکانت‌ها", "🕵️")
-        futures = {name: self._pool.submit(self._probe_one, client)
-                   for name, client in self.clients.items()}
-        for name, fut in futures.items():
-            info, w, err = fut.result()
-            self._update_probe(name, info, w, err, display=True)
+    def probe(self, account_name: Optional[str] = None) -> bool:
+        """بررسی وضعیت همه‌ی اکانت‌ها یا یک اکانت مشخص."""
+        if account_name is not None:
+            account = next((a for a in self.cfg.accounts if a.name == account_name), None)
+            if account is None:
+                self.ui.err(f"اکانت «{account_name}» در کانفیگ پیدا نشد")
+                return False
+            if not account.enabled:
+                self.ui.err(f"اکانت «{account_name}» غیرفعال است")
+                return False
+            clients = {account_name: self.clients[account_name]}
+            title = f"وضعیت اکانت {account_name}"
+        else:
+            clients = self.clients
+            title = "بررسی اولیه اکانت‌ها"
 
-    def _probe_one(self, client: DigikalaClient):
+        self.ui.section(title, "🕵️")
+        futures = {name: self._pool.submit(self._probe_one, client, True)
+                   for name, client in clients.items()}
+        for index, (name, fut) in enumerate(futures.items()):
+            if index:
+                self.ui.blank()
+            info, w, err, cards, mergeable, cards_err, mergeable_err = fut.result()
+            self._update_probe(
+                name, info, w, err, display=True, gift_cards=cards,
+                mergeable_gift_cards=mergeable, gift_cards_error=cards_err,
+                mergeable_error=mergeable_err)
+        return True
+
+    def _probe_one(self, client: DigikalaClient, include_gift_cards: bool = False):
         info = client.whoami() or {}
         w, err = client.widget()
-        return (info if info else None), w, err
+        cards = mergeable = None
+        cards_err = mergeable_err = ""
+        if include_gift_cards:
+            cards, cards_err = client.gift_cards()
+            mergeable, mergeable_err = client.mergeable_gift_cards()
+        return (info if info else None), w, err, cards, mergeable, cards_err, mergeable_err
 
     def _update_probe(self, name: str, info: Optional[dict],
                       widget: Optional[dict], err: str,
-                      display: bool = False) -> None:
+                      display: bool = False,
+                      gift_cards: Optional[List[dict]] = None,
+                      mergeable_gift_cards: Optional[List[object]] = None,
+                      gift_cards_error: str = "",
+                      mergeable_error: str = "") -> None:
         st = self._state(name)
         st.session_ok = bool(widget) and not err
         if widget:
@@ -196,11 +241,78 @@ class Engine:
             if hunts:
                 self.ui.kv("  شکارها", json.dumps(hunts, ensure_ascii=False)[:220])
 
+        if gift_cards is not None or gift_cards_error or mergeable_error:
+            self._display_gift_cards(
+                gift_cards, mergeable_gift_cards, gift_cards_error, mergeable_error)
+
+    def _display_gift_cards(self, gift_cards: Optional[List[dict]],
+                            mergeable_gift_cards: Optional[List[object]],
+                            gift_cards_error: str, mergeable_error: str) -> None:
+        if gift_cards_error:
+            self.ui.warn(f"  دریافت گیفت‌کارت‌ها ناموفق بود: {gift_cards_error}", "🎟️")
+        if mergeable_error:
+            self.ui.warn(
+                f"  وضعیت ادغام‌پذیری نامشخص است: {mergeable_error}", "⚠️")
+        if gift_cards is None:
+            return
+
+        self.ui.kv("  گیفت‌کارت‌ها", str(len(gift_cards)))
+        if not gift_cards:
+            self.ui.info("  هیچ گیفت‌کارتی یافت نشد", "🎟️")
+            return
+
+        mergeable_ids = set()
+        for item in mergeable_gift_cards or []:
+            if isinstance(item, dict):
+                card_id = item.get("id")
+                if card_id is None:
+                    card_id = item.get("gift_card_id")
+            else:
+                card_id = item
+            if card_id is not None:
+                mergeable_ids.add(str(card_id))
+
+        rows = []
+        for card in gift_cards:
+            card_id = card.get("id")
+            remaining_amount = _format_gift_card_amount(card.get("remaining_amount"))
+            initial_amount = card.get("initial_amount")
+            status = card.get("status_translation") or ""
+            if not status:
+                status = {
+                    "usable": "قابل استفاده",
+                    "expired": "منقضی‌شده",
+                }.get(str(card.get("status") or ""), "وضعیت نامشخص")
+            if card.get("is_merged") is True:
+                merge_status = "قبلاً ادغام‌شده"
+            elif mergeable_error:
+                merge_status = "نامشخص"
+            elif card_id is not None and str(card_id) in mergeable_ids:
+                merge_status = "قابل ادغام"
+            else:
+                merge_status = "غیرقابل ادغام"
+
+            remaining_time = card.get("remaining_time")
+            if remaining_time:
+                remaining_time = str(remaining_time).translate(
+                    str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+            rows.append((
+                str(card.get("type") or "گیفت‌کارت"),
+                str(card_id) if card_id is not None else "نامشخص",
+                _format_gift_card_amount(initial_amount)
+                if initial_amount is not None else "نامشخص",
+                remaining_amount,
+                str(status),
+                str(remaining_time or "نامشخص"),
+                merge_status,
+            ))
+        self.ui.gift_cards_table(rows)
+
     def _refresh_accounts(self, names: List[str]) -> None:
         futures = {name: self._pool.submit(self._probe_one, self.clients[name])
                    for name in names if name in self.clients}
         for name, future in futures.items():
-            info, widget, err = future.result()
+            info, widget, err, _, _, _, _ = future.result()
             self._update_probe(name, info, widget, err)
 
     def _remaining_claims(self, name: str) -> Optional[int]:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import sys
@@ -12,6 +13,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config import TEMPLATE, Config, ConfigError, load_config
+from digikala import DigikalaClient
 from scheduler import Engine, codes_for_round, tz_of
 from ui import Ui, _paint
 
@@ -66,9 +68,11 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument("--redact-personal", action="store_true",
                      help="سانسور کامل نام، نام‌خانوادگی و شماره‌ی تلفن در خروجی")
 
-    status = sub.add_parser("status", help="منو و سقف هر اکانت را نمایش بده و خارج شو")
+    status = sub.add_parser("status", help="وضعیت اکانت‌ها را نمایش بده و خارج شو")
     status.add_argument("--redact-personal", action="store_true",
                         help="سانسور کامل نام، نام‌خانوادگی و شماره‌ی تلفن در خروجی")
+    status.add_argument("--account", metavar="NAME", default=None,
+                        help="نمایش وضعیت فقط همین اکانت")
     sub.add_parser("list", help="لیست اکانت‌ها و کدهای کانفیگ")
     sub.add_parser("help", help="نمایش راهنمای برنامه")
     
@@ -86,6 +90,15 @@ def _build_parser() -> argparse.ArgumentParser:
     code.add_argument("--text", required=True, help="متن کد مثل DKLIVE")
     code.add_argument("--kind", default="auto", choices=["auto", "jacodi", "hunt"])
     code.add_argument("--note", default="", help="یادداشت اختیاری؛ می‌تواند شامل ساعت باشد")
+
+    gift_card = sub.add_parser(
+        "add-gift-card", help="افزودن کارت هدیه به یک اکانت")
+    gift_card.add_argument("--account", required=True, metavar="NAME",
+                           help="نام اکانت مقصد")
+    gift_card.add_argument(
+        "--serial", default=None, metavar="SERIAL",
+        help="سریال کارت هدیه (ممکن است در تاریخچه‌ی shell ذخیره شود)",
+    )
     return p
 
 
@@ -172,8 +185,7 @@ def cmd_list(args, ui) -> int:
 def cmd_status(args, ui) -> int:
     cfg = _load_or_err(_resolve_path(args), ui)
     eng = Engine(cfg, ui, redact_personal=args.redact_personal)
-    eng.probe()
-    return 0
+    return 0 if eng.probe(account_name=args.account) else 2
 
 
 def cmd_wins(args, ui) -> int:
@@ -305,6 +317,38 @@ def cmd_add_code(args, ui: Ui) -> int:
     return 0
 
 
+def cmd_add_gift_card(args, ui: Ui) -> int:
+    cfg = _load_or_err(_resolve_path(args), ui)
+    account = next((a for a in cfg.accounts if a.name == args.account), None)
+    if account is None:
+        ui.err(f"اکانت «{args.account}» در کانفیگ پیدا نشد")
+        return 2
+    if not account.enabled:
+        ui.err(f"اکانت «{args.account}» غیرفعال است")
+        return 2
+
+    serial = args.serial
+    if serial is None:
+        try:
+            serial = getpass.getpass("شماره‌سریال کارت هدیه (ورودی پنهان): ")
+        except KeyboardInterrupt:
+            ui.warn("افزودن کارت لغو شد", "🚫")
+            return 130
+        except EOFError:
+            ui.err("ورودی شماره‌سریال دریافت نشد", "🧯")
+            return 2
+
+    client = DigikalaClient(
+        account.name, account.cookie, cfg.settings.user_agent,
+        cfg.settings.proxy, cfg.settings.timeout_sec)
+    ok, message = client.add_gift_card(serial)
+    if not ok:
+        ui.err(f"افزودن کارت هدیه ناموفق بود: {message}", "🎟️")
+        return 1
+    ui.ok(f"کارت هدیه به اکانت «{account.name}» اضافه شد", "🎟️")
+    return 0
+
+
 def _unicode_safe_stdio() -> None:
     """روی کنسول‌های cp1252 (بدون UTF-8) متن فارسی کرش نکند."""
     for stream in (sys.stdout, sys.stderr):
@@ -346,6 +390,8 @@ def main(argv=None) -> int:
         return cmd_add_account(args, ui)
     if args.cmd == "add-code":
         return cmd_add_code(args, ui)
+    if args.cmd == "add-gift-card":
+        return cmd_add_gift_card(args, ui)
     return 1
 
 

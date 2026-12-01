@@ -4,7 +4,7 @@ from __future__ import annotations
 import random
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
@@ -176,6 +176,64 @@ class DigikalaClient:
             return payload, ""
         code, _, _ = self.extract_error(status, payload)
         return None, code
+
+    def gift_cards(self) -> Tuple[Optional[List[dict]], str]:
+        """GET همه‌ی کارت‌های هدیه‌ی دریافت‌شده با پیمایش صفحه‌ها."""
+        cards: List[dict] = []
+        page = 1
+        while True:
+            try:
+                status, payload = self._request(
+                    "GET", f"/v1/profile/gift-card/?activeTab=received&page={page}")
+            except ApiError as e:
+                return None, f"NETWORK: {e}"
+            if status != 200 or not isinstance(payload, dict):
+                code, _, _ = self.extract_error(status, payload)
+                return None, code
+
+            data = payload.get("data")
+            if not isinstance(data, dict) or not isinstance(data.get("gift_cards"), list):
+                return None, "INVALID_RESPONSE"
+            cards.extend(card for card in data["gift_cards"] if isinstance(card, dict))
+
+            pager = data.get("pager") or {}
+            try:
+                total_pages = max(page, int(pager.get("total_pages") or page))
+            except (AttributeError, TypeError, ValueError):
+                return None, "INVALID_RESPONSE"
+            if page >= total_pages:
+                return cards, ""
+            page += 1
+
+    def mergeable_gift_cards(self) -> Tuple[Optional[List[Any]], str]:
+        """GET شناسه‌های کارت‌های هدیه‌ی قابل ادغام."""
+        try:
+            status, payload = self._request(
+                "GET", "/non-inventory/v1/gift-cards/mergeable/")
+        except ApiError as e:
+            return None, f"NETWORK: {e}"
+        if status == 200 and isinstance(payload, list):
+            return payload, ""
+        code, _, _ = self.extract_error(status, payload)
+        return None, code
+
+    def add_gift_card(self, serial: str) -> Tuple[bool, str]:
+        """POST /v1/gift-card/add/ با شماره‌سریال کارت هدیه."""
+        serial = (serial or "").strip()
+        if not serial:
+            return False, "شماره‌سریال کارت خالی است"
+        try:
+            status, payload = self._request(
+                "POST", "/v1/gift-card/add/", {"serial": serial})
+        except ApiError as e:
+            return False, f"NETWORK: {e}"
+        if status in (200, 201, 204):
+            return True, ""
+
+        code, message, _ = self.extract_error(status, payload)
+        if not message and isinstance(payload, dict):
+            message = str(payload.get("message") or "")
+        return False, message or code
 
     def submit(self, code_raw: str) -> ClaimResult:
         """POST /claims با {"code": <نرمال‌شده>}"""

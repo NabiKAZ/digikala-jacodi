@@ -4,8 +4,9 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import unicodedata
 from datetime import datetime, timezone
-from typing import Dict, Optional
+from typing import Dict, List, Optional, Tuple
 
 try:
     import colorama
@@ -29,6 +30,15 @@ def _paint(text: str, *codes: str) -> str:
         return text
     body = ";".join(codes)
     return f"\033[{body}m{text}\033[0m"
+
+
+def _display_width(text: str) -> int:
+    width = 0
+    for char in text:
+        if unicodedata.category(char) in ("Cf", "Mn", "Me"):
+            continue
+        width += 2 if unicodedata.east_asian_width(char) in ("F", "W") else 1
+    return width
 
 
 class Ui:
@@ -64,6 +74,9 @@ class Ui:
             self._cd_len = 0
 
     # ------------------------------------------------------------ سطوح لاگ
+    def blank(self) -> None:
+        self._emit("")
+
     def info(self, msg: str, icon: str = "🔎") -> None:
         self._emit(f"{icon} {_paint(msg, _FG_CYAN)}")
 
@@ -89,6 +102,59 @@ class Ui:
 
     def kv(self, key: str, value: str, key_color: str = _FG_BLUE) -> None:
         self._emit(f"   {_paint(f'{key}:', key_color)} {value}")
+
+    def gift_cards_table(
+        self, rows: List[Tuple[str, str, str, str, str, str, str]],
+    ) -> None:
+        headers = (
+            "گیفت‌کارت", "شناسه", "اعتبار اولیه", "موجودی فعلی",
+            "وضعیت", "مدت اعتبار", "قابلیت ادغام",
+        )
+        display_rows = [
+            (f"🎟️ {row[0]}", *row[1:])
+            for row in rows
+        ]
+        table_rows = [headers] + display_rows
+        widths = [
+            max(_display_width(row[index]) for row in table_rows)
+            for index in range(len(headers))
+        ]
+
+        def pad_row(row: Tuple[str, ...]) -> Tuple[str, ...]:
+            padded = []
+            for index, cell in enumerate(row):
+                padding = " " * (widths[index] - _display_width(cell))
+                padded.append(padding + cell if index in (1, 2, 3, 5)
+                              else cell + padding)
+            return tuple(padded)
+
+        self._emit(" │ ".join(
+            _paint(cell, _FG_BLUE, _BOLD) for cell in pad_row(headers)))
+        for title, card_id, initial, remaining, status, duration, merge_status in rows:
+            status_color = (
+                _FG_GREEN if status == "قابل استفاده"
+                else _FG_RED if status == "منقضی‌شده"
+                else _FG_YELLOW
+            )
+            merge_color = (
+                _FG_GREEN if merge_status == "قابل ادغام"
+                else _FG_RED if merge_status == "غیرقابل ادغام"
+                else _FG_YELLOW
+            )
+            padded = pad_row((
+                f"🎟️ {title}", card_id, initial, remaining,
+                status, duration, merge_status,
+            ))
+            colored = (
+                _paint(padded[0], _FG_YELLOW, _BOLD),
+                _paint(padded[1], _FG_CYAN),
+                _paint(padded[2], _FG_CYAN),
+                _paint(padded[3], _FG_GREEN, _BOLD),
+                _paint(padded[4], status_color, _BOLD),
+                _paint(padded[5], _FG_CYAN),
+                _paint(padded[6], merge_color, _BOLD),
+            )
+            self._emit(" │ ".join(colored))
 
     # --------------------------------------------------------------- جایزه
     def prize_box(self, title: str, kind: str = "", code: str = "",
